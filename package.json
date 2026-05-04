@@ -1,0 +1,14 @@
+{
+  "name": "cabalspy-kol-chart-integration",
+  "version": "1.2.0",
+  "description": "Developer integration examples for cabalspy KOL stream + TradingView charts",
+  "type": "module",
+  "scripts": {
+    "start": "node playground/server.js",
+    "mock": "node mock-server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.16.0"
+  }
+}

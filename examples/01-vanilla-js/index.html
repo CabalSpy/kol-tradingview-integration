@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>cabalspy + Lightweight Charts — Vanilla JS</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0d0e12; color: #e8e8e8;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      height: 56px;
+      background: #15171c;
+      border-bottom: 1px solid #232631;
+      padding: 0 20px;
+      display: flex; align-items: center; gap: 12px;
+      flex-shrink: 0;
+    }
+    h1 { font-size: 14px; font-weight: 600; }
+    .config { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 12px; }
+    input, select, button {
+      background: #1a1c22; border: 1px solid #2a2d38;
+      color: #e8e8e8; padding: 6px 10px; border-radius: 6px;
+      font-size: 12px; font-family: inherit;
+    }
+    button { cursor: pointer; }
+    button:hover { background: #20232b; }
+    button.primary { background: #1D9E75; border-color: #1D9E75; color: #fff; }
+    button.primary:hover { background: #168862; }
+    .status {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; color: #888;
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #888; }
+    .status.connected .status-dot { background: #1D9E75; }
+    .status.connecting .status-dot,
+    .status.reconnecting .status-dot { background: #f59e0b; animation: pulse 1s infinite; }
+    .status.disconnected .status-dot { background: #E24B4A; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+    main { flex: 1; min-height: 0; position: relative; }
+    #chart-container { position: absolute; inset: 0; }
+    /* Overlay sits on top of the chart canvas. The container itself is
+       pointer-events: none — only its children (the markers) capture
+       events. This way the chart still receives drag/zoom. */
+    #overlay-container {
+      position: absolute; inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .info-bar {
+      position: absolute; bottom: 12px; left: 12px;
+      background: rgba(21,23,28,0.9); border: 1px solid #232631;
+      padding: 8px 12px; border-radius: 6px; font-size: 12px;
+      z-index: 50;
+    }
+    .info-bar .mint {
+      font-family: 'SF Mono', Monaco, monospace;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>cabalspy + Lightweight Charts — Vanilla JS</h1>
+    <div class="config">
+      <select id="mode">
+        <option value="mock">Mock Server</option>
+        <option value="production">Production (real cabalspy)</option>
+      </select>
+      <input id="api-key" type="password" placeholder="API key (production only)" style="width: 200px" />
+      <select id="active-mint" title="Which token's chart is active">
+        <option value="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK</option>
+        <option value="EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm" selected>WIF</option>
+        <option value="pumpABCxyz123MoonTokenSampleMintAddress0001">MOON</option>
+      </select>
+      <button id="connect-btn" class="primary">Connect</button>
+      <span class="status disconnected" id="status">
+        <span class="status-dot"></span><span class="status-text">Disconnected</span>
+      </span>
+    </div>
+  </header>
+
+  <main>
+    <div id="chart-container"></div>
+    <div id="overlay-container"></div>
+    <div class="info-bar">
+      Active mint: <span id="active-mint-display" class="mint">—</span> ·
+      <span id="trade-count">0</span> matching KOL trades ·
+      <span id="filtered-count">0</span> filtered out
+    </div>
+  </main>
+
+  <!--
+    Lightweight Charts v4 is pinned explicitly. v5 removed
+    addCandlestickSeries in favour of addSeries(CandlestickSeries, ...).
+    https://tradingview.github.io/lightweight-charts/docs/release-notes
+  -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+  <script type="module">
+    import { CabalspyClient } from '/shared/cabalspy-client.js';
+    import { KolMarkerRenderer } from '/shared/kol-marker.js';
+
+    // ─── 1. Set up the chart ─────────────────────────────────────
+    const chartContainer = document.getElementById('chart-container');
+    const overlayContainer = document.getElementById('overlay-container');
+
+    const chart = LightweightCharts.createChart(chartContainer, {
+      width: chartContainer.clientWidth,
+      height: chartContainer.clientHeight,
+      layout: { background: { type: 'solid', color: '#0d0e12' }, textColor: '#888' },
+      grid: {
+        vertLines: { color: 'rgba(255,255,255,0.04)' },
+        horzLines: { color: 'rgba(255,255,255,0.04)' },
+      },
+      timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#232631' },
+      rightPriceScale: { borderColor: '#232631' },
+    });
+
+    // Lightweight Charts v4 API
+    const series = chart.addCandlestickSeries({
+      upColor: '#1D9E75', downColor: '#E24B4A',
+      borderUpColor: '#1D9E75', borderDownColor: '#E24B4A',
+      wickUpColor: '#1D9E75', wickDownColor: '#E24B4A',
+      priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 },
+    });
+
+    // Demo OHLCV data — REPLACE with your own data feed in production.
+    // The candles[] array must be sorted by `time` ascending.
+    const demoCandles = generateDemoCandles();
+    series.setData(demoCandles);
+    chart.timeScale().fitContent();
+
+    const candlesByTime = new Map();
+    for (const c of demoCandles) candlesByTime.set(c.time, c);
+
+    // ─── 2. KOL marker renderer (with mint filter) ───────────────
+    const initialMint = document.getElementById('active-mint').value;
+    document.getElementById('active-mint-display').textContent = initialMint;
+
+    const renderer = new KolMarkerRenderer({
+      overlayContainer,
+      mint: initialMint,  // ★ Only trades for this mint will render
+      coordinator: (time, price) => {
+        const x = chart.timeScale().timeToCoordinate(time);
+        const candle = candlesByTime.get(time) || nearestCandle(time);
+        const refPrice = candle ? candle.high : price;
+        const y = series.priceToCoordinate(refPrice);
+        if (x === null || y === null) return null;
+        return { x, y };
+      },
+      avatarOffsetPx: 36,
+    });
+
+    // Reposition markers on pan/zoom (single subscription is enough,
+    // it covers both pan and zoom).
+    chart.timeScale().subscribeVisibleTimeRangeChange(() => renderer.repositionAll());
+
+    new ResizeObserver(() => {
+      chart.applyOptions({
+        width: chartContainer.clientWidth,
+        height: chartContainer.clientHeight,
+      });
+      renderer.repositionAll();
+    }).observe(chartContainer);
+
+    // Switching the active mint clears existing markers and updates the filter
+    document.getElementById('active-mint').addEventListener('change', (e) => {
+      const newMint = e.target.value;
+      renderer.setMint(newMint);
+      renderer.clear();
+      tradeCount = 0;
+      filteredCount = 0;
+      document.getElementById('trade-count').textContent = '0';
+      document.getElementById('filtered-count').textContent = '0';
+      document.getElementById('active-mint-display').textContent = newMint;
+    });
+
+    // ─── 3. cabalspy WebSocket client ────────────────────────────
+    let client = null;
+    let tradeCount = 0;
+    let filteredCount = 0;
+
+    document.getElementById('connect-btn').addEventListener('click', () => {
+      if (client) {
+        client.disconnect();
+        renderer.clear();
+        tradeCount = 0;
+        filteredCount = 0;
+        document.getElementById('trade-count').textContent = '0';
+        document.getElementById('filtered-count').textContent = '0';
+      }
+      const mode = document.getElementById('mode').value;
+      const apiKey = document.getElementById('api-key').value;
+
+      if (mode === 'production' && !apiKey) {
+        alert('API key is required for production mode.\n\nNote: putting an API key into browser-side code exposes it. In real production, proxy the WebSocket through your backend.');
+        return;
+      }
+
+      client = new CabalspyClient({
+        useMock: mode === 'mock',
+        mockUrl: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/mock-cabalspy`,
+        apiKey,
+      });
+
+      client.on('state', (state) => {
+        const el = document.getElementById('status');
+        el.className = `status ${state}`;
+        el.querySelector('.status-text').textContent =
+          state.charAt(0).toUpperCase() + state.slice(1);
+      });
+
+      client.on('connected', (msg) => console.log('[cabalspy] connected:', msg.message));
+      client.on('subscribed', (msg) => console.log('[cabalspy] subscribed to:', msg.token));
+      client.on('error', (msg) => console.error('[cabalspy] error:', msg.message));
+
+      // ★ Render trades — the renderer's built-in mint filter does the work.
+      // We subscribe to '*' so we get ALL trades, but the renderer drops
+      // anything that doesn't match the chart's active mint.
+      client.on('position_update', (trade) => {
+        const rendered = renderer.add(trade);
+        if (rendered) {
+          tradeCount++;
+          document.getElementById('trade-count').textContent = String(tradeCount);
+        } else {
+          filteredCount++;
+          document.getElementById('filtered-count').textContent = String(filteredCount);
+        }
+      });
+
+      client.connect();
+
+      // We could subscribe to just the active mint to save bandwidth, but
+      // subscribing to '*' is the most flexible: when the user switches
+      // tokens, the renderer's filter handles it instantly without a
+      // subscribe/unsubscribe round-trip.
+      client.subscribe('*');
+    });
+
+    // ─── helpers ─────────────────────────────────────────────────
+    function nearestCandle(time) {
+      let nearest = null;
+      let minDelta = Infinity;
+      for (const c of candlesByTime.values()) {
+        const d = Math.abs(c.time - time);
+        if (d < minDelta) { minDelta = d; nearest = c; }
+      }
+      return nearest;
+    }
+
+    function generateDemoCandles() {
+      const now = Math.floor(Date.now() / 1000);
+      const candles = [];
+      let price = 2.45;
+      for (let i = 0; i < 100; i++) {
+        const t = now - (100 - i) * 300;
+        const open = price;
+        const change = (Math.random() - 0.49) * 0.04;
+        const close = Math.max(0.01, open + change);
+        const high = Math.max(open, close) + Math.random() * 0.02;
+        const low  = Math.min(open, close) - Math.random() * 0.02;
+        candles.push({ time: t, open, high, low, close });
+        price = close;
+      }
+      return candles;
+    }
+  </script>
+</body>
+</html>

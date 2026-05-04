@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>cabalspy + TradingView Charting Library</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #0d0e12; color: #e8e8e8;
+      display: flex; flex-direction: column;
+    }
+    header {
+      height: 56px; background: #15171c;
+      border-bottom: 1px solid #232631;
+      padding: 0 20px; display: flex; align-items: center; gap: 12px;
+      flex-shrink: 0;
+    }
+    h1 { font-size: 14px; font-weight: 600; }
+    main { flex: 1; min-height: 0; position: relative; }
+    #tv_chart_container { position: absolute; inset: 0; }
+    .config { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 12px; }
+    input, select, button {
+      background: #1a1c22; border: 1px solid #2a2d38;
+      color: #e8e8e8; padding: 6px 10px; border-radius: 6px;
+      font-size: 12px; font-family: inherit;
+    }
+    button { cursor: pointer; }
+    button.primary { background: #1D9E75; border-color: #1D9E75; color: #fff; }
+    .warning {
+      background: rgba(245, 158, 11, 0.15);
+      border: 1px solid #f59e0b; color: #fbbf24;
+      padding: 16px 20px; margin: 20px;
+      border-radius: 8px; font-size: 14px; line-height: 1.5;
+    }
+    .warning code {
+      background: rgba(0,0,0,0.3); padding: 2px 6px; border-radius: 3px;
+      font-family: 'SF Mono', Monaco, monospace; font-size: 12px;
+    }
+    .warning a { color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>cabalspy + TradingView Charting Library</h1>
+    <div class="config">
+      <input id="api-key" type="password" placeholder="API key (leave empty for mock)" style="width: 220px" />
+      <select id="active-mint">
+        <option value="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK</option>
+        <option value="EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm" selected>WIF</option>
+        <option value="pumpABCxyz123MoonTokenSampleMintAddress0001">MOON</option>
+      </select>
+      <button id="connect-btn" class="primary">Connect</button>
+      <span id="status" style="font-size: 12px; color: #888;">Disconnected</span>
+    </div>
+  </header>
+
+  <div id="setup-warning" class="warning" style="display: none">
+    <strong>TradingView Charting Library not found.</strong><br><br>
+    The Charting Library is <strong>not open-source</strong>. You must request access yourself:
+    <ol style="margin: 12px 0 12px 24px;">
+      <li>Apply at <a href="https://www.tradingview.com/charting-library/" target="_blank">tradingview.com/charting-library</a></li>
+      <li>Wait 1–3 days for approval</li>
+      <li>Download the library files from the private GitHub repo</li>
+      <li>Place the unzipped contents into <code>./charting_library/</code> next to this <code>index.html</code></li>
+    </ol>
+    See <code>README.md</code> in this folder for details.
+  </div>
+
+  <main>
+    <div id="tv_chart_container"></div>
+  </main>
+
+  <!-- Charting Library files must live at ./charting_library/ -->
+  <script
+    type="text/javascript"
+    src="./charting_library/charting_library.standalone.js"
+    onerror="document.getElementById('setup-warning').style.display='block'"></script>
+
+  <script type="module">
+    import { CabalspyClient } from '../../shared/cabalspy-client.js';
+    import { normalizeCabalspy } from '../../shared/kol-marker.js';
+
+    // ═══════════════════════════════════════════════════════════
+    // How this differs from the Lightweight Charts demo:
+    //
+    // The TradingView Charting Library does NOT expose
+    // priceToCoordinate() or timeScale().timeToCoordinate() in its
+    // public API. So the HTML-overlay-positioning trick from the
+    // Lightweight Charts demo doesn't apply here.
+    //
+    // Instead we use the OFFICIAL Drawings API:
+    //   widget.activeChart().createShape({time, price}, {shape: 'icon'})
+    // Docs: https://www.tradingview.com/charting-library-docs/latest/ui_elements/drawings/drawings-api/
+    //
+    // Tradeoff: createShape uses Font Awesome unicode icons, NOT
+    // arbitrary images. Per-KOL avatar images are shown in a floating
+    // tooltip that appears when the user hovers near the marker.
+    // ═══════════════════════════════════════════════════════════
+
+    // Font Awesome unicode codepoints
+    const ICON_BUY  = 0xf062; // arrow-up
+    const ICON_SELL = 0xf063; // arrow-down
+
+    // ─── Mint filter state ──────────────────────────────────────
+    // The active mint determines which trades appear on this chart.
+    // cabalspy streams trades for ALL subscribed tokens, so we must
+    // filter to only the active token here.
+    let activeMint = document.getElementById('active-mint').value;
+    document.getElementById('active-mint').addEventListener('change', (e) => {
+      activeMint = e.target.value;
+      // Clear all existing markers so the previous mint's trades disappear
+      kolEvents.length = 0;
+      try {
+        if (activeChart) activeChart.removeAllShapes();
+      } catch (err) { console.warn(err); }
+    });
+
+    // ─── Datafeed (REPLACE with your real OHLCV source) ─────────
+    // https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-API/
+    const Datafeed = {
+      onReady: (cb) => setTimeout(() => cb({
+        supported_resolutions: ['1', '5', '15', '60', '240', '1D'],
+        supports_marks: false,
+        supports_timescale_marks: false,
+        supports_search: true,
+      }), 0),
+
+      searchSymbols: (userInput, _exchange, _type, onResult) => {
+        onResult([{
+          symbol: userInput || 'WIF',
+          full_name: 'WIF/SOL',
+          description: 'dogwifhat / Solana',
+          exchange: 'SOL',
+          type: 'crypto',
+        }]);
+      },
+
+      resolveSymbol: (symbolName, onResolve) => {
+        setTimeout(() => onResolve({
+          name: symbolName, ticker: symbolName, description: symbolName,
+          type: 'crypto', session: '24x7', timezone: 'Etc/UTC', exchange: 'SOL',
+          minmov: 1, pricescale: 100000000,
+          has_intraday: true, has_no_volume: false,
+          supported_resolutions: ['1', '5', '15', '60', '240', '1D'],
+          volume_precision: 2, data_status: 'streaming',
+        }), 0);
+      },
+
+      getBars: (symbolInfo, resolution, periodParams, onResult) => {
+        const bars = generateDemoBars(periodParams.from, periodParams.to, resolution);
+        onResult(bars, { noData: bars.length === 0 });
+      },
+
+      subscribeBars: (_symbolInfo, _resolution, onTick, listenerGuid) => {
+        liveTickListeners.set(listenerGuid, onTick);
+      },
+
+      unsubscribeBars: (listenerGuid) => {
+        liveTickListeners.delete(listenerGuid);
+      },
+    };
+    const liveTickListeners = new Map();
+
+    function generateDemoBars(from, to, resolution) {
+      const intervalSec = parseResolution(resolution);
+      const bars = [];
+      let price = 2.45;
+      for (let t = from; t <= to; t += intervalSec) {
+        const open = price;
+        const change = (Math.random() - 0.49) * 0.04;
+        const close = Math.max(0.01, open + change);
+        const high = Math.max(open, close) + Math.random() * 0.02;
+        const low = Math.min(open, close) - Math.random() * 0.02;
+        bars.push({ time: t * 1000, open, high, low, close, volume: Math.random() * 100000 });
+        price = close;
+      }
+      return bars;
+    }
+    function parseResolution(res) {
+      if (res === '1D' || res === 'D') return 86400;
+      const m = parseInt(res, 10);
+      return isNaN(m) ? 60 : m * 60;
+    }
+
+    // ─── Init the chart widget ──────────────────────────────────
+    let widget = null;
+    let activeChart = null;
+
+    function initChart() {
+      if (typeof TradingView === 'undefined') return;
+      widget = new TradingView.widget({
+        container: 'tv_chart_container',
+        library_path: './charting_library/',
+        symbol: 'WIF/SOL',
+        interval: '5',
+        autosize: true,
+        datafeed: Datafeed,
+        theme: 'Dark',
+        timezone: 'Etc/UTC',
+        toolbar_bg: '#0d0e12',
+        disabled_features: ['use_localstorage_for_settings'],
+        overrides: {
+          'paneProperties.background': '#0d0e12',
+          'paneProperties.backgroundType': 'solid',
+        },
+      });
+      widget.onChartReady(() => {
+        activeChart = widget.activeChart();
+        setupCrosshairTooltip();
+      });
+    }
+    if (typeof TradingView !== 'undefined') initChart();
+
+    // ─── Tooltip on hover ───────────────────────────────────────
+    const kolEvents = []; // { time, price, trade } — only for the active mint
+
+    function findNearbyKolEvent(time, price) {
+      let nearest = null;
+      let bestScore = Infinity;
+      for (const e of kolEvents) {
+        const timeDelta = Math.abs(e.time - time);
+        const priceDelta = price > 0 ? Math.abs(e.price - price) / price : 1;
+        if (timeDelta > 60 || priceDelta > 0.05) continue;
+        const score = timeDelta + priceDelta * 1000;
+        if (score < bestScore) { bestScore = score; nearest = e; }
+      }
+      return nearest;
+    }
+
+    const tooltip = document.createElement('div');
+    tooltip.style.cssText = `
+      position: fixed;
+      background: #1a1c22; border: 1px solid #2a2d38;
+      border-radius: 6px; padding: 8px 12px;
+      font-size: 13px; color: #e8e8e8;
+      pointer-events: none; z-index: 10000;
+      display: none; white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    `;
+    document.body.appendChild(tooltip);
+    document.addEventListener('mousemove', (e) => {
+      tooltip.style.left = `${e.clientX + 12}px`;
+      tooltip.style.top  = `${e.clientY + 12}px`;
+    });
+
+    function setupCrosshairTooltip() {
+      if (!activeChart) return;
+      activeChart.crossHairMoved().subscribe(null, ({ time, price }) => {
+        if (!time || !price) { tooltip.style.display = 'none'; return; }
+        const nearby = findNearbyKolEvent(time, price);
+        if (!nearby) { tooltip.style.display = 'none'; return; }
+        const t = nearby.trade;
+        const action = t.side === 'buy' ? 'bought' : 'sold';
+        const color = t.side === 'buy' ? '#1D9E75' : '#E24B4A';
+        const usd = formatUSD(t.sol_value_usd);
+        // Format: "<KOL name> bought $127.50" — no marketcap
+        tooltip.innerHTML =
+          `<strong>${escapeHtml(t.kol_name)}</strong> ` +
+          `<span style="color:${color}">${action}</span> ` +
+          `<strong>${usd}</strong>`;
+        tooltip.style.display = 'block';
+      });
+    }
+
+    // Place a marker for one cabalspy position_update
+    function placeKolMarker(positionUpdate) {
+      if (!activeChart) return;
+      // ★ Mint filter: skip trades for any other token
+      if (positionUpdate.mint !== activeMint) return;
+
+      const trade = normalizeCabalspy(positionUpdate);
+      if (!trade) return;
+
+      const isBuy = trade.side === 'buy';
+      try {
+        activeChart.createShape(
+          { time: trade.time, price: trade.price },
+          {
+            shape: 'icon',
+            icon: isBuy ? ICON_BUY : ICON_SELL,
+            lock: true,
+            disableSelection: true,
+            disableSave: true,
+            disableUndo: true,
+            overrides: {
+              color: isBuy ? '#1D9E75' : '#E24B4A',
+              size: 24,
+            },
+          }
+        );
+      } catch (err) {
+        console.error('[chart] createShape failed:', err);
+      }
+
+      kolEvents.push({ time: trade.time, price: trade.price, trade });
+      if (kolEvents.length > 500) kolEvents.shift();
+    }
+
+    // ─── cabalspy client ────────────────────────────────────────
+    let client = null;
+    document.getElementById('connect-btn').addEventListener('click', () => {
+      if (client) client.disconnect();
+
+      const apiKey = document.getElementById('api-key').value;
+      const useMock = !apiKey;
+      const mockUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/mock-cabalspy`;
+
+      client = new CabalspyClient({ useMock, mockUrl, apiKey });
+      client.on('state', (s) => { document.getElementById('status').textContent = s; });
+      client.on('position_update', placeKolMarker);
+      client.on('error', (m) => console.error('[cabalspy]', m.message));
+
+      client.connect();
+      // Subscribe to all tokens; the mint filter inside placeKolMarker
+      // ensures only the active token's trades render.
+      client.subscribe('*');
+    });
+
+    // ─── helpers ────────────────────────────────────────────────
+    function formatUSD(n) {
+      if (n == null || isNaN(n)) return '—';
+      if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+      if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`;
+      if (n >= 1) return `$${n.toFixed(2)}`;
+      return `$${n.toFixed(4)}`;
+    }
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
+      }[c]));
+    }
+  </script>
+</body>
+</html>
