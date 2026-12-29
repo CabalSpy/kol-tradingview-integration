@@ -1,5 +1,7 @@
 # cabalspy KOL Stream — Protocol Reference
 
+> **This example uses an older CabalSpy stream.** For new projects connect to `wss://stream.cabalspy.xyz` and subscribe with `{"op":"subscribe","stream":"tx","blockchain":"solana","type":"kol","token":"*"}`. See the [Transactions Stream](https://docs.cabalspy.xyz/transactions-1).
+
 > The official source of truth is cabalspy's own documentation. This file is a developer-friendly summary distilled from it.
 
 ## Endpoint
