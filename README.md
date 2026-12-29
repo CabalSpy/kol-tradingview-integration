@@ -1,5 +1,7 @@
 # cabalspy KOL Chart — Integration Pack
 
+> **This example uses an older CabalSpy stream.** For new projects connect to `wss://stream.cabalspy.xyz` and subscribe with `{"op":"subscribe","stream":"tx","blockchain":"solana","type":"kol","token":"*"}`. See the [Transactions Stream](https://docs.cabalspy.xyz/transactions-1).
+
 Developer reference pack for integrating the cabalspy KOL position-update stream into a trading-terminal chart.
 
 This is for **developers building trading terminals** who want to overlay KOL trades as markers on their token charts. Contents:
