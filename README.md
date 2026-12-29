@@ -196,3 +196,7 @@ Both Lightweight Charts and the Charting Library require attribution to TradingV
 - [`examples/03-tradingview-cl/README.md`](./examples/03-tradingview-cl/README.md) — Charting Library specifics
 - [Lightweight Charts docs](https://tradingview.github.io/lightweight-charts/)
 - [TradingView Charting Library docs](https://www.tradingview.com/charting-library-docs/) (access required)
+
+## More from CabalSpy
+
+[Docs](https://docs.cabalspy.xyz) · [SDKs](https://docs.cabalspy.xyz/sdks) · [Deployer API](https://docs.cabalspy.xyz/deployer-profile) with 380,000+ token deployer wallets · [Webhooks](https://docs.cabalspy.xyz/webhooks) · [MCP server](https://docs.cabalspy.xyz/mcp-server) · [CabalSpy ID](https://docs.cabalspy.xyz/cabalspy-id/overview)
