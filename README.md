@@ -1,4 +1,4 @@
-# cabalspy KOL Chart — Integration Pack
+# KOL Trades on TradingView Charts: Buy and Sell Markers for Solana Tokens
 
 > **This example uses an older CabalSpy stream.** For new projects connect to `wss://stream.cabalspy.xyz` and subscribe with `{"op":"subscribe","stream":"tx","blockchain":"solana","type":"kol","token":"*"}`. See the [Transactions Stream](https://docs.cabalspy.xyz/transactions-1).
 
@@ -201,4 +201,4 @@ Both Lightweight Charts and the Charting Library require attribution to TradingV
 
 ## More from CabalSpy
 
-[Docs](https://docs.cabalspy.xyz) · [SDKs](https://docs.cabalspy.xyz/sdks) · [Deployer API](https://docs.cabalspy.xyz/deployer-profile) with 380,000+ token deployer wallets · [Webhooks](https://docs.cabalspy.xyz/webhooks) · [MCP server](https://docs.cabalspy.xyz/mcp-server) · [CabalSpy ID](https://docs.cabalspy.xyz/cabalspy-id/overview)
+Built on [CabalSpy](https://www.cabalspy.xyz/), the labeled wallet API: 3,400+ KOL and 3,200+ smart money wallets, whales, 546,000+ token deployers, 37,000+ sniper wallets and insider data. [Docs](https://docs.cabalspy.xyz) · [SDKs](https://www.cabalspy.xyz/sdks/) · [KOL API](https://www.cabalspy.xyz/kol-api/) · [Deployer API](https://www.cabalspy.xyz/deployer-api/) · [Sniper API](https://www.cabalspy.xyz/sniper-api/) · [MCP server](https://www.cabalspy.xyz/mcp/) · [Free API key](https://apidashboard.cabalspy.xyz/register)
